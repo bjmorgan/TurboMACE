@@ -136,14 +136,15 @@ inline void act_eval(int fn, T c, const T* x, T* f, T* df, int64_t n) {
 
 TM_PREC_BEGIN
 // Deterministic, vectorisable dot product: 8 fixed lanes summed in fixed order
-// (a plain reduction loop is not vectorised without -ffast-math reassociation).
+// (a plain reduction loop is not vectorised without -ffast-math reassociation). Every multiply-add is simd::madd, so
+// the bits do not depend on the code it is inlined into (x86: GCC may fuse a plain one in one caller, not in another).
 inline real dot8(const real* __restrict a, const real* __restrict b, int64_t n) {
   real acc[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   int64_t i = 0;
   for (; i + 8 <= n; i += 8)
-    for (int k = 0; k < 8; ++k) acc[k] += a[i + k] * b[i + k];
+    for (int k = 0; k < 8; ++k) acc[k] = simd::madd(a[i + k], b[i + k], acc[k]);
   real s = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
-  for (; i < n; ++i) s += a[i] * b[i];
+  for (; i < n; ++i) s = simd::madd(a[i], b[i], s);
   return s;
 }
 

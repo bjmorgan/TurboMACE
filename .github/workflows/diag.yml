@@ -1,0 +1,35 @@
+name: diag-x86
+on:
+  push:
+    branches: [diag/x86]
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [asis, dot8]
+    env:
+      TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD: "1"
+      TURBOMACE_CUDA: "OFF"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: lscpu | grep "Model name"; g++ --version | head -1
+      - if: matrix.variant == 'asis'
+        run: git checkout 7da6158 -- cpp/src/cpu/ops_common.hpp
+      - run: sudo apt-get update && sudo apt-get install -y libopenblas-dev
+      - run: pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r build_tools/requirements-dev.txt
+      - run: pip install --no-build-isolation -e . -Cbuild-dir=build/ci -Ccmake.define.OpenMP_ROOT=/usr
+      - run: cd tests && python diag_x86.py
+      - name: multiply-adds in each backward_impl (v3)
+        run: |
+          for o in $(find build/ci -path '*_core_v3*' -name '*.o'); do
+            objdump -dC --no-show-raw-insn "$o" | awk -v o="$(basename $o)" '/^[0-9a-f]+ <.*>:$/ {f=$0; next} f ~ /backward_impl</ {if ($0 ~ /vfn?m(add|sub)/) a[f]++; else if ($0 ~ /vmul[ps][ds]/) m[f]++; else if ($0 ~ /vadd[ps][ds]/) d[f]++; s[f]=1} END {for (f in s) print o, f, "fma", a[f]+0, "mul", m[f]+0, "add", d[f]+0}'
+          done
+      - if: matrix.variant == 'dot8'
+        run: cd tests && python -m pytest -q -p no:cacheprovider backends/cpu/test_cpu_conv_channels.py backends/test_kernel_conv_fuse.py
